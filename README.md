@@ -28,6 +28,24 @@ and score recognition for string instruments.
 - Dynamic control mapping per measure range
 - Firebase-backed storage
 
+## My Role
+
+I designed the system architecture and all product decisions. The implementation 
+was built with AI coding assistance (GitHub Copilot / Claude). I have a working 
+understanding of all components: score rendering pipeline, Firebase data structure, 
+audio-score timing synchronisation logic, and SVG-based measure highlighting.
+
+## Current Limitations
+
+- Score input requires MXL format; PDF-to-MXL conversion relies on third-party 
+  tools (e.g. Audiveris) whose accuracy is insufficient for professional use — 
+  particularly for string parts with complex bowing, articulation, and dynamic markings
+- Timing mapping is currently manual (a JSON file specifying measure timestamps)
+- Tested on a limited set of scores; edge cases may cause rendering errors
+- No mobile support
+
+These limitations directly motivate my research interest: developing more accurate 
+automated music transcription tools that are evaluated from a performer's perspective.
 ## Demo
 
 [Live Demo](https://yuan-618.github.io/scoresync-demo)
