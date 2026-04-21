@@ -1,0 +1,1277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Score Sync — Demo</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.9.0/build/opensheetmusicdisplay.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-storage-compat.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+        }
+
+        :root {
+            --primary: #fffbf0;         /* ivory white */
+            --secondary: #f5f0e1;       /* light ivory */
+            --card-bg: #ffffff;
+            --accent: #003153;          /* Prussian blue */
+            --accent-dark: #00223d;
+            --accent-light: #00457a;
+            --accent-gradient: linear-gradient(45deg, #003153, #00223d);
+            --danger: #ff6b6b;
+            --success: #4CAF50;
+            --text: #003153;
+            --text-secondary: #1a3d5d;
+            --border: #d4d0c7;
+            --shadow: rgba(0, 0, 0, 0.1);
+            --measure-highlight: rgba(0, 49, 83, 0.18);
+            --grid-bg: #fafafa;
+            --dynamic-speed: #FF9A76;
+            --dynamic-volume: #76B3FF;
+        }
+
+        html, body {
+            height: 100%;
+            background: var(--primary);
+            color: var(--text);
+            overflow-x: hidden;
+        }
+
+        /* ── Loading screen shown while Firebase fetches the first work ── */
+        #loadingScreen {
+            position: fixed;
+            inset: 0;
+            background: var(--primary);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 22px;
+            z-index: 9999;
+            transition: opacity 0.5s ease;
+        }
+
+        #loadingScreen.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .loading-logo {
+            font-size: 2.4rem;
+            font-weight: 800;
+            color: var(--accent);
+            letter-spacing: -1px;
+        }
+
+        .loading-logo span {
+            color: var(--accent-light);
+        }
+
+        .loading-sub {
+            font-size: 1rem;
+            color: var(--text-secondary);
+            opacity: 0.8;
+        }
+
+        .spinner {
+            width: 38px;
+            height: 38px;
+            border: 3px solid rgba(0,49,83,0.12);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* ── Main app wrapper ── */
+        #app {
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            opacity: 0;
+            transition: opacity 0.5s ease;
+        }
+
+        #app.visible { opacity: 1; }
+
+        /* ── Top header bar ── */
+        .app-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 28px;
+            height: 58px;
+            background: var(--card-bg);
+            border-bottom: 1px solid var(--border);
+            box-shadow: 0 2px 8px var(--shadow);
+            flex-shrink: 0;
+            position: relative;
+        }
+
+        .app-header::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 3px;
+            background: var(--accent-gradient);
+        }
+
+        .header-brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 1.15rem;
+            font-weight: 700;
+            color: var(--accent);
+            letter-spacing: -0.3px;
+        }
+
+        .header-brand i {
+            font-size: 1.2rem;
+        }
+
+        .header-work-title {
+            font-size: 1.05rem;
+            font-weight: 600;
+            color: var(--text);
+            text-align: center;
+            flex: 1;
+            padding: 0 20px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .header-measure-info {
+            font-size: 0.9rem;
+            color: var(--text-secondary);
+            text-align: right;
+            min-width: 140px;
+        }
+
+        .header-measure-info span {
+            font-weight: 600;
+            color: var(--accent);
+        }
+
+        /* ── Demo badge ── */
+        .demo-badge {
+            background: rgba(0,49,83,0.08);
+            border: 1px solid rgba(0,49,83,0.2);
+            color: var(--accent);
+            font-size: 0.72rem;
+            font-weight: 700;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            padding: 3px 9px;
+            border-radius: 20px;
+            margin-left: 10px;
+        }
+
+        /* ── Main content area ── */
+        .app-body {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+            gap: 0;
+        }
+
+        /* ── Score panel ── */
+        .score-panel {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            background: var(--grid-bg);
+            border-right: 1px solid var(--border);
+        }
+
+        .score-scroll {
+            flex: 1;
+            overflow-y: auto;
+            overflow-x: hidden;
+            padding: 20px 24px 40px;
+            scroll-behavior: smooth;
+        }
+
+        #osmdContainer {
+            width: 100%;
+        }
+
+        #osmdContainer svg {
+            background-color: transparent !important;
+            width: 100% !important;
+        }
+
+        /* measure highlight rect */
+        .measure-highlight {
+            fill: var(--measure-highlight);
+            pointer-events: none;
+            transition: all 0.25s ease;
+        }
+
+        .measure-hitbox {
+            cursor: pointer;
+        }
+
+        /* loading / error states inside score area */
+        .score-loading {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            padding: 60px 20px;
+            color: var(--text-secondary);
+            font-size: 0.95rem;
+        }
+
+        .error-panel {
+            margin: 30px 24px;
+            padding: 20px;
+            background: rgba(255,107,107,0.07);
+            border: 1px solid rgba(255,107,107,0.3);
+            border-radius: 10px;
+            color: var(--danger);
+        }
+
+        /* ── Controls sidebar ── */
+        .controls-panel {
+            width: 300px;
+            flex-shrink: 0;
+            background: var(--card-bg);
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+            border-left: 1px solid var(--border);
+            padding: 20px 18px 30px;
+            gap: 20px;
+        }
+
+        @media (max-width: 900px) {
+            .app-body { flex-direction: column; }
+            .controls-panel { width: 100%; border-left: none; border-top: 1px solid var(--border); }
+        }
+
+        /* ── Section card ── */
+        .ctrl-section {
+            background: rgba(245,240,225,0.55);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 18px 16px;
+        }
+
+        .ctrl-section-title {
+            font-size: 0.8rem;
+            font-weight: 700;
+            letter-spacing: 0.8px;
+            text-transform: uppercase;
+            color: var(--text-secondary);
+            margin-bottom: 16px;
+        }
+
+        /* ── Playback buttons ── */
+        .playback-row {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            margin-bottom: 16px;
+        }
+
+        .ctrl-btn {
+            background: var(--accent);
+            color: #fff;
+            border: none;
+            border-radius: 50%;
+            width: 52px;
+            height: 52px;
+            font-size: 1.3rem;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: transform 0.2s, box-shadow 0.2s;
+            box-shadow: 0 3px 10px rgba(0,49,83,0.28);
+        }
+
+        .ctrl-btn:hover { transform: scale(1.08); box-shadow: 0 5px 14px rgba(0,49,83,0.36); }
+        .ctrl-btn:active { transform: scale(0.95); }
+
+        .ctrl-btn-play {
+            width: 64px;
+            height: 64px;
+            font-size: 1.6rem;
+        }
+
+        /* ── Progress bar ── */
+        .progress-track {
+            height: 6px;
+            background: rgba(0,0,0,0.08);
+            border-radius: 3px;
+            cursor: pointer;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background: var(--accent);
+            border-radius: 3px;
+            width: 0%;
+            transition: width 0.3s linear;
+        }
+
+        .time-row {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.82rem;
+            color: var(--text-secondary);
+            margin-top: 8px;
+        }
+
+        /* ── Volume / Speed ── */
+        .slider-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-top: 14px;
+        }
+
+        .slider-icon {
+            font-size: 1rem;
+            color: var(--text-secondary);
+            width: 18px;
+            text-align: center;
+            flex-shrink: 0;
+        }
+
+        input[type="range"] {
+            flex: 1;
+            height: 5px;
+            -webkit-appearance: none;
+            appearance: none;
+            background: rgba(0,0,0,0.1);
+            border-radius: 3px;
+            outline: none;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: var(--accent);
+            cursor: pointer;
+            transition: transform 0.2s;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.25);
+        }
+
+        input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.2); }
+
+        .slider-label {
+            font-size: 0.78rem;
+            color: var(--text-secondary);
+            min-width: 38px;
+            text-align: right;
+        }
+
+        /* ── Audio loading indicator ── */
+        .audio-loader {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            color: var(--text-secondary);
+            font-size: 0.85rem;
+            margin-top: 12px;
+        }
+
+        .audio-loader .spinner {
+            width: 18px;
+            height: 18px;
+            border-width: 2px;
+        }
+
+        /* ── Dynamic controls ── */
+        .dyn-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 14px;
+        }
+
+        .dyn-reset-btn {
+            padding: 5px 11px;
+            background: rgba(0,49,83,0.08);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            font-size: 0.78rem;
+            color: var(--text-secondary);
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .dyn-reset-btn:hover {
+            background: rgba(0,49,83,0.14);
+            color: var(--accent);
+        }
+
+        .dyn-form {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .dyn-row {
+            display: flex;
+            gap: 8px;
+            width: 100%;
+        }
+
+        .dyn-row .dyn-input {
+            min-width: 0;
+            width: 0;
+        }
+
+        .dyn-input, .dyn-select {
+            flex: 1;
+            padding: 7px 10px;
+            background: rgba(0,49,83,0.04);
+            border: 1px solid var(--border);
+            border-radius: 7px;
+            font-size: 0.85rem;
+            color: var(--text);
+            text-align: center;
+        }
+
+        .dyn-input:focus, .dyn-select:focus {
+            outline: none;
+            border-color: var(--accent);
+        }
+
+        .dyn-add-btn {
+            width: 100%;
+            padding: 9px;
+            background: var(--accent);
+            color: white;
+            border: none;
+            border-radius: 7px;
+            font-size: 0.85rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s;
+            margin-top: 4px;
+        }
+
+        .dyn-add-btn:hover { background: var(--accent-dark); }
+
+        .dyn-list {
+            max-height: 160px;
+            overflow-y: auto;
+            margin-top: 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .dyn-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 10px;
+            background: var(--secondary);
+            border-radius: 7px;
+            font-size: 0.82rem;
+            border-left: 3px solid var(--accent-light);
+        }
+
+        .dyn-item-speed { border-left-color: var(--dynamic-speed); }
+        .dyn-item-volume { border-left-color: var(--dynamic-volume); }
+
+        .dyn-item-info { display: flex; flex-direction: column; gap: 1px; }
+        .dyn-item-label { font-weight: 600; }
+        .dyn-item-detail { font-size: 0.75rem; opacity: 0.75; }
+
+        .dyn-item-del {
+            color: var(--danger);
+            cursor: pointer;
+            padding: 4px 6px;
+            border-radius: 4px;
+        }
+        .dyn-item-del:hover { background: rgba(255,107,107,0.15); }
+
+        .dyn-empty {
+            text-align: center;
+            padding: 16px;
+            font-size: 0.82rem;
+            color: var(--text-secondary);
+            opacity: 0.7;
+        }
+
+        /* ── Footer ── */
+        .app-footer {
+            text-align: center;
+            padding: 10px 20px;
+            font-size: 0.78rem;
+            color: var(--text-secondary);
+            background: var(--card-bg);
+            border-top: 1px solid var(--border);
+            flex-shrink: 0;
+            opacity: 0.7;
+        }
+
+        /* animations */
+        @keyframes fadeInUp {
+            from { opacity: 0; transform: translateY(12px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Loading screen shown while the first work is being fetched from Firebase -->
+    <div id="loadingScreen">
+        <div class="loading-logo"><i class="fas fa-music"></i> Score<span>Sync</span></div>
+        <div class="spinner"></div>
+        <div class="loading-sub">Loading demo — fetching score from library…</div>
+    </div>
+
+    <!-- Main application shell (hidden until work is loaded) -->
+    <div id="app">
+
+        <!-- Top header -->
+        <header class="app-header">
+            <div class="header-brand">
+                <i class="fas fa-music"></i> ScoreSync
+                <span class="demo-badge">Demo</span>
+            </div>
+            <div class="header-work-title" id="headerWorkTitle">—</div>
+            <div class="header-measure-info">
+                Measure <span id="currentMeasure">—</span> / <span id="totalMeasures">—</span>
+            </div>
+        </header>
+
+        <!-- Body: score + controls -->
+        <div class="app-body">
+
+            <!-- Score panel -->
+            <div class="score-panel">
+                <div class="score-scroll" id="scoreScroll">
+                    <!-- OSMD renders here -->
+                    <div id="osmdContainer"></div>
+
+                    <!-- Loading spinner while score renders -->
+                    <div class="score-loading" id="scoreLoading" style="display:none;">
+                        <div class="spinner"></div>
+                        <span>Rendering score…</span>
+                    </div>
+
+                    <!-- Error state -->
+                    <div class="error-panel" id="scoreError" style="display:none;">
+                        <strong><i class="fas fa-exclamation-triangle"></i> Score failed to load.</strong>
+                        <p id="scoreErrorMsg" style="margin-top:6px;font-size:0.9rem;"></p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Controls sidebar -->
+            <div class="controls-panel">
+
+                <!-- Playback -->
+                <div class="ctrl-section">
+                    <div class="ctrl-section-title">Playback</div>
+
+                    <div class="playback-row">
+                        <button class="ctrl-btn" id="prevBtn" title="Back 15 s"><i class="fas fa-step-backward"></i></button>
+                        <button class="ctrl-btn ctrl-btn-play" id="playBtn" title="Play / Pause"><i class="fas fa-play"></i></button>
+                        <button class="ctrl-btn" id="nextBtn" title="Forward 15 s"><i class="fas fa-step-forward"></i></button>
+                    </div>
+
+                    <!-- Progress bar -->
+                    <div class="progress-track" id="progressTrack">
+                        <div class="progress-fill" id="progressFill"></div>
+                    </div>
+                    <div class="time-row">
+                        <span id="timeCurrent">0:00</span>
+                        <span id="timeTotal">0:00</span>
+                    </div>
+
+                    <!-- Volume -->
+                    <div class="slider-row">
+                        <i class="fas fa-volume-up slider-icon"></i>
+                        <input type="range" id="volumeSlider" min="0" max="1" step="0.01" value="0.8">
+                        <span class="slider-label" id="volumeLabel">80%</span>
+                    </div>
+
+                    <!-- Speed -->
+                    <div class="slider-row">
+                        <i class="fas fa-tachometer-alt slider-icon"></i>
+                        <input type="range" id="speedSlider" min="30" max="150" step="5" value="100">
+                        <span class="slider-label" id="speedLabel">100%</span>
+                    </div>
+
+                    <!-- Audio loading indicator -->
+                    <div class="audio-loader" id="audioLoader" style="display:none;">
+                        <div class="spinner"></div>
+                        <span id="audioStatus">Loading audio…</span>
+                    </div>
+                </div>
+
+                <!-- Dynamic controls -->
+                <div class="ctrl-section">
+                    <div class="dyn-header">
+                        <div class="ctrl-section-title" style="margin-bottom:0;">Dynamic Control</div>
+                        <button class="dyn-reset-btn" id="resetDynBtn"><i class="fas fa-undo"></i> Reset</button>
+                    </div>
+
+                    <div class="dyn-form">
+                        <div class="dyn-row">
+                            <select class="dyn-select" id="dynType">
+                                <option value="speed">Speed</option>
+                                <option value="volume">Volume</option>
+                            </select>
+                        </div>
+                        <div class="dyn-row">
+                            <input type="number" class="dyn-input" id="dynStart" placeholder="Start bar" min="1">
+                            <input type="number" class="dyn-input" id="dynEnd"   placeholder="End bar"   min="1">
+                        </div>
+                        <div class="dyn-row">
+                            <input type="number" class="dyn-input" id="dynFrom" placeholder="From" min="0.1" max="2.0" step="0.1" value="1.0">
+                            <input type="number" class="dyn-input" id="dynTo"   placeholder="To"   min="0.1" max="2.0" step="0.1" value="1.0">
+                        </div>
+                        <button class="dyn-add-btn" id="addDynBtn"><i class="fas fa-plus"></i> Add</button>
+                    </div>
+
+                    <div class="dyn-list" id="dynList">
+                        <div class="dyn-empty">No dynamic controls set.</div>
+                    </div>
+                </div>
+
+            </div><!-- /controls-panel -->
+        </div><!-- /app-body -->
+
+        <footer class="app-footer">
+            ScoreSync · Synchronized Sheet Music Player · Powered by OSMD &amp; Firebase · Demo Mode
+        </footer>
+
+    </div><!-- /app -->
+
+    <!-- Hidden OSMD parsing container -->
+    <div id="dummy-container" style="display:none;"></div>
+    <audio id="audioPlayer"></audio>
+
+    <script>
+        // ── Firebase configuration ────────────────────────────────────────────
+        const firebaseConfig = {
+            apiKey: "AIzaSyCOn51bCit4U9zm8lOyX0qA4knbGjSN4e0",
+            authDomain: "yuuu-32901.firebaseapp.com",
+            projectId: "yuuu-32901",
+            storageBucket: "yuuu-32901.firebasestorage.app",
+            messagingSenderId: "162793302919",
+            appId: "1:162793302919:web:c502c22136c59c0b728122"
+        };
+
+        // Initialize Firebase (no Auth needed for demo)
+        firebase.initializeApp(firebaseConfig);
+        const db      = firebase.firestore();
+        const storage = firebase.storage();
+
+        // ── OSMD options ──────────────────────────────────────────────────────
+        const osmdOptions = {
+            backend: "svg",
+            autoResize: true,
+            drawTitle: true,
+            drawPartNames: false,
+            drawMeasureNumbers: true,
+            drawFingering: false,
+            drawComposer: false,
+            drawLyricist: false,
+            drawSubtitle: false,
+            drawCredits: false,
+            drawTupletNumbers: false,
+            measureMinPixelWidth: 100,
+            measureMaxPixelWidth: 100
+        };
+
+        // ── State variables ───────────────────────────────────────────────────
+        let osmd              = null;
+        let isPlaying         = false;
+        let uniqueMeasures    = [];   // deduplicated measure <g> elements
+        let measurePositions  = [];   // {element, x, width} per measure
+        let timeMap           = [];   // [{measure, time}, …]
+        let lastHighlightIndex = -1;
+        let dynamicControls   = [];
+        let manualSeeking     = false;
+
+        const staffHeight = 60;
+
+        // ── DOM refs ──────────────────────────────────────────────────────────
+        const audio         = document.getElementById('audioPlayer');
+        const playBtn       = document.getElementById('playBtn');
+        const prevBtn       = document.getElementById('prevBtn');
+        const nextBtn       = document.getElementById('nextBtn');
+        const progressTrack = document.getElementById('progressTrack');
+        const progressFill  = document.getElementById('progressFill');
+        const timeCurrent   = document.getElementById('timeCurrent');
+        const timeTotal     = document.getElementById('timeTotal');
+        const volumeSlider  = document.getElementById('volumeSlider');
+        const speedSlider   = document.getElementById('speedSlider');
+        const volumeLabel   = document.getElementById('volumeLabel');
+        const speedLabel    = document.getElementById('speedLabel');
+        const audioLoader   = document.getElementById('audioLoader');
+        const audioStatus   = document.getElementById('audioStatus');
+        const scoreLoading  = document.getElementById('scoreLoading');
+        const scoreError    = document.getElementById('scoreError');
+        const scoreErrorMsg = document.getElementById('scoreErrorMsg');
+        const currentMeasureEl = document.getElementById('currentMeasure');
+        const totalMeasuresEl  = document.getElementById('totalMeasures');
+        const headerWorkTitle  = document.getElementById('headerWorkTitle');
+        const loadingScreen    = document.getElementById('loadingScreen');
+        const app              = document.getElementById('app');
+        const dynList          = document.getElementById('dynList');
+
+        // ── Boot: fetch first work from Firestore and launch demo ─────────────
+        async function bootDemo() {
+            try {
+                const snapshot = await db.collection('works').limit(1).get();
+                if (snapshot.empty) {
+                    showBootError('No works found in the database. Please upload a piece first.');
+                    return;
+                }
+                const doc  = snapshot.docs[0];
+                const work = { id: doc.id, ...doc.data() };
+                launchWork(work);
+            } catch (err) {
+                showBootError('Failed to reach Firebase: ' + err.message);
+            }
+        }
+
+        function showBootError(msg) {
+            loadingScreen.innerHTML = `
+                <div style="color:#cc3333;font-size:1rem;max-width:360px;text-align:center;padding:20px;">
+                    <i class="fas fa-exclamation-triangle" style="font-size:2rem;display:block;margin-bottom:12px;"></i>
+                    ${msg}
+                </div>`;
+        }
+
+        // ── Launch: populate UI and load score + audio ────────────────────────
+        function launchWork(work) {
+            // Strip any non-ASCII composer suffixes (e.g. Chinese tags appended in the DB)
+            const rawComposer = work.composer || '';
+            const cleanComposer = rawComposer.replace(/[^\x00-\x7F,().\- ]+/g, '').trim().replace(/,\s*$/, '').trim();
+            headerWorkTitle.textContent = work.title + (cleanComposer ? ' — ' + cleanComposer : '');
+            document.title = work.title + ' · ScoreSync Demo';
+
+            // Reveal app, hide loading screen
+            app.classList.add('visible');
+            loadingScreen.classList.add('hidden');
+
+            // Load score (MXL/XML from Firebase Storage)
+            loadScore(work.sheetUrl);
+
+            // Load audio
+            loadAudio(work.audioUrl);
+
+            // Load time-mapping if available; otherwise generate mock when ready
+            if (work.timeMappingUrl) {
+                loadTimeMapping(work.timeMappingUrl);
+            } else {
+                waitAndGenerateMockMapping();
+            }
+        }
+
+        // ── Score loading via OSMD ────────────────────────────────────────────
+        function loadScore(url) {
+            scoreLoading.style.display = 'flex';
+            scoreError.style.display   = 'none';
+
+            osmd = new opensheetmusicdisplay.OpenSheetMusicDisplay('osmdContainer', osmdOptions);
+
+            fetch(url)
+                .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+                .then(xml => osmd.load(xml))
+                .then(() => {
+                    if (osmd.EngravingRules) osmd.EngravingRules.RenderTupletNumber = false;
+                    return osmd.render();
+                })
+                .then(() => {
+                    scoreLoading.style.display = 'none';
+                    storeMeasurePositions();
+                    setupResizeHandler();
+                })
+                .catch(err => {
+                    scoreLoading.style.display = 'none';
+                    scoreError.style.display   = 'block';
+                    scoreErrorMsg.textContent  = err.message;
+                    console.error('Score load error:', err);
+                });
+        }
+
+        // ── Audio loading ─────────────────────────────────────────────────────
+        function loadAudio(url) {
+            audioLoader.style.display = 'flex';
+            audioStatus.textContent   = 'Loading audio…';
+            audio.src = url;
+            audio.volume = parseFloat(volumeSlider.value);
+
+            audio.addEventListener('loadeddata', () => {
+                audioLoader.style.display = 'none';
+                timeTotal.textContent = formatTime(audio.duration);
+            }, { once: true });
+
+            audio.addEventListener('error', () => {
+                audioStatus.textContent = 'Audio failed to load.';
+                setTimeout(() => { audioLoader.style.display = 'none'; }, 3000);
+            }, { once: true });
+        }
+
+        // ── Time-mapping: load from JSON URL ─────────────────────────────────
+        function loadTimeMapping(url) {
+            fetch(url)
+                .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+                .then(data => {
+                    if (!Array.isArray(data)) throw new Error('Invalid time-map format');
+                    timeMap = data;
+                    console.log('Time map loaded:', timeMap.length, 'entries');
+                })
+                .catch(err => {
+                    console.warn('Time-map load failed, generating mock:', err);
+                    waitAndGenerateMockMapping();
+                });
+        }
+
+        // Wait until both audio duration and measures are ready, then generate mock
+        function waitAndGenerateMockMapping() {
+            const check = setInterval(() => {
+                if (audio.duration && uniqueMeasures.length > 0) {
+                    clearInterval(check);
+                    generateMockTimeMapping();
+                }
+            }, 500);
+        }
+
+        function generateMockTimeMapping() {
+            timeMap = [];
+            const duration     = audio.duration || 300;
+            const measureCount = uniqueMeasures.length || 10;
+            for (let i = 0; i < measureCount; i++) {
+                timeMap.push({ measure: i + 1, time: (duration / measureCount) * i });
+            }
+            console.log('Mock time map generated:', timeMap.length, 'measures');
+        }
+
+        // ── Measure position bookkeeping ──────────────────────────────────────
+        // Uses SVG-space getBBox() for dedup — works correctly after any resize.
+        function storeMeasurePositions() {
+            measurePositions   = [];
+            uniqueMeasures     = [];
+            lastHighlightIndex = -1;
+
+            const container = document.getElementById('osmdContainer');
+            if (!container) return;
+
+            const svg = container.querySelector('svg');
+            if (!svg) {
+                setTimeout(storeMeasurePositions, 300);
+                return;
+            }
+
+            const allMeasures = Array.from(svg.querySelectorAll('g'))
+                .filter(g => g.getAttribute('class')?.includes('measure'));
+
+            if (allMeasures.length === 0) {
+                setTimeout(storeMeasurePositions, 300);
+                return;
+            }
+
+            // Deduplicate using SVG getBBox() — viewport-independent
+            const seen = new Map();
+
+            allMeasures.forEach(m => {
+                let box;
+                try { box = m.getBBox(); } catch (e) { return; }
+                if (!box || box.width === 0) return;
+                // Round to nearest 2 SVG units to absorb floating-point drift
+                const key = `${Math.round(box.x / 2)}-${Math.round(box.y / 2)}`;
+                if (!seen.has(key)) {
+                    seen.set(key, m);
+                    measurePositions.push({ element: m });
+                }
+            });
+
+            uniqueMeasures = Array.from(seen.values());
+            totalMeasuresEl.textContent = uniqueMeasures.length;
+            console.log('Measures stored:', uniqueMeasures.length);
+
+            addMeasureClickEvents();
+        }
+
+        // ── Per-measure click: seek to that measure ───────────────────────────
+        function addMeasureClickEvents() {
+            uniqueMeasures.forEach((measure, index) => {
+                if (!measure) return;
+
+                // Remove any stale hitboxes
+                measure.querySelectorAll('rect.measure-hitbox').forEach(el => el.remove());
+
+                const staffBox = getStaffBox(measure);
+                if (!staffBox) return;
+
+                const hit = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                hit.setAttribute('x', staffBox.x);
+                hit.setAttribute('y', staffBox.y);
+                hit.setAttribute('width', staffBox.width);
+                hit.setAttribute('height', staffBox.height);
+                hit.setAttribute('class', 'measure-hitbox');
+                hit.setAttribute('fill', 'white');
+                hit.setAttribute('opacity', '0');
+                hit.setAttribute('pointer-events', 'all');
+                measure.insertBefore(hit, measure.firstChild);
+
+                hit.addEventListener('click', e => {
+                    e.stopPropagation();
+                    const measureNumber = index + 1;
+                    const entry = timeMap.find(t => t.measure === measureNumber);
+                    if (entry) {
+                        manualSeeking = true;
+                        audio.currentTime = entry.time + 0.01;
+                        setTimeout(() => { manualSeeking = false; }, 200);
+                        highlightMeasure(measure);
+                        lastHighlightIndex = index;
+                        scrollToMeasure(index);
+                        if (!isPlaying) { audio.play(); setPlayIcon(true); isPlaying = true; }
+                    }
+                });
+            });
+        }
+
+        // ── Measure highlight rectangle ───────────────────────────────────────
+        function getStaffBox(gEl) {
+            if (!gEl) return null;
+            const mBox = gEl.getBBox();
+
+            const candidates = Array.from(gEl.querySelectorAll('line, path, rect'))
+                .map(el => { try { return { el, box: el.getBBox() }; } catch { return null; } })
+                .filter(Boolean)
+                .filter(({ box }) =>
+                    box.height <= 2.5 &&
+                    box.width >= mBox.width * 0.6 &&
+                    box.width > box.height * 8
+                );
+
+            if (candidates.length < 5) return null;
+            candidates.sort((a, b) => a.box.y - b.box.y);
+
+            const uniqueYs = [];
+            for (const { box } of candidates) {
+                const cy = box.y + box.height / 2;
+                if (!uniqueYs.some(y => Math.abs(y - cy) < 1.5)) uniqueYs.push(cy);
+            }
+            if (uniqueYs.length < 5) return null;
+
+            const pad = 0.5;
+            return {
+                x: mBox.x,
+                y: uniqueYs[0] - pad,
+                width: mBox.width,
+                height: (uniqueYs[4] - uniqueYs[0]) + pad * 2
+            };
+        }
+
+        function highlightMeasure(gEl) {
+            // Remove previous highlight
+            document.querySelectorAll('rect.measure-highlight').forEach(r => r.remove());
+            if (!gEl) return;
+
+            const staffBox = getStaffBox(gEl);
+            if (!staffBox) return;
+
+            const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+            rect.setAttribute('x', staffBox.x);
+            rect.setAttribute('y', staffBox.y);
+            rect.setAttribute('width', staffBox.width);
+            rect.setAttribute('height', staffBox.height);
+            rect.setAttribute('rx', 2);
+            rect.setAttribute('ry', 2);
+            rect.setAttribute('class', 'measure-highlight');
+            gEl.insertBefore(rect, gEl.firstChild);
+        }
+
+        // ── Auto-scroll to keep current measure visible ───────────────────────
+        function scrollToMeasure(index) {
+            if (index < 0 || index >= measurePositions.length) return;
+            const m   = measurePositions[index];
+            const el  = m.element;
+            const scroll = document.getElementById('scoreScroll');
+            if (!el || !scroll) return;
+
+            const elRect     = el.getBoundingClientRect();
+            const scrollRect = scroll.getBoundingClientRect();
+            const offset     = elRect.top - scrollRect.top - scroll.clientHeight / 2 + staffHeight / 2;
+            scroll.scrollBy({ top: offset, behavior: 'smooth' });
+        }
+
+        // ── Sync highlight during playback ────────────────────────────────────
+        function highlightCurrentMeasure() {
+            if (!audio.duration || timeMap.length === 0 || uniqueMeasures.length === 0) return;
+
+            let matchedIndex = -1;
+            for (let i = 0; i < timeMap.length; i++) {
+                const start = timeMap[i].time;
+                const end   = timeMap[i + 1]?.time ?? audio.duration;
+                if (audio.currentTime >= start && audio.currentTime < end) {
+                    matchedIndex = timeMap[i].measure - 1; // 0-based index
+                    break;
+                }
+            }
+
+            if (matchedIndex >= 0) {
+                currentMeasureEl.textContent = matchedIndex + 1;
+            }
+
+            if (matchedIndex !== -1 && matchedIndex !== lastHighlightIndex && uniqueMeasures[matchedIndex]) {
+                highlightMeasure(uniqueMeasures[matchedIndex]);
+                lastHighlightIndex = matchedIndex;
+                scrollToMeasure(matchedIndex);
+            }
+        }
+
+        // ── Dynamic controls (speed / volume automation) ──────────────────────
+        function applyDynamicControls() {
+            if (dynamicControls.length === 0 || timeMap.length === 0) return;
+            // Reset to base values first
+            audio.playbackRate = speedSlider.value / 100;
+            audio.volume       = volumeSlider.value;
+
+            for (const ctrl of dynamicControls) {
+                const si = ctrl.startMeasure - 1;
+                const ei = ctrl.endMeasure   - 1;
+                if (si >= timeMap.length || ei >= timeMap.length) continue;
+                const t0 = timeMap[si]?.time;
+                const t1 = timeMap[ei]?.time;
+                if (t0 === undefined || t1 === undefined) continue;
+                if (audio.currentTime < t0 || audio.currentTime > t1) continue;
+
+                const progress = (audio.currentTime - t0) / (t1 - t0);
+                const val = ctrl.fromValue + (ctrl.toValue - ctrl.fromValue) * progress;
+                if (ctrl.type === 'speed')  audio.playbackRate = val;
+                if (ctrl.type === 'volume') audio.volume       = val;
+            }
+        }
+
+        function renderDynamicList() {
+            dynList.innerHTML = '';
+            if (dynamicControls.length === 0) {
+                dynList.innerHTML = '<div class="dyn-empty">No dynamic controls set.</div>';
+                return;
+            }
+            dynamicControls.forEach((ctrl, idx) => {
+                const item = document.createElement('div');
+                item.className = `dyn-item dyn-item-${ctrl.type}`;
+                const icon = ctrl.type === 'speed'
+                    ? '<i class="fas fa-tachometer-alt"></i>'
+                    : '<i class="fas fa-volume-up"></i>';
+                item.innerHTML = `
+                    <div class="dyn-item-info">
+                        <div class="dyn-item-label">${icon} ${ctrl.type.charAt(0).toUpperCase() + ctrl.type.slice(1)}</div>
+                        <div class="dyn-item-detail">Bar ${ctrl.startMeasure}–${ctrl.endMeasure}: ${ctrl.fromValue} → ${ctrl.toValue}</div>
+                    </div>
+                    <div class="dyn-item-del" data-idx="${idx}"><i class="fas fa-times"></i></div>`;
+                dynList.appendChild(item);
+            });
+            dynList.querySelectorAll('.dyn-item-del').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    dynamicControls.splice(parseInt(btn.dataset.idx), 1);
+                    renderDynamicList();
+                });
+            });
+        }
+
+        // ── Resize handler: re-render OSMD on window resize ───────────────────
+        // Saves the current measure index, re-renders, rebuilds positions,
+        // then restores the highlight — in the correct order.
+        function setupResizeHandler() {
+            let timer;
+            window.addEventListener('resize', () => {
+                clearTimeout(timer);
+                timer = setTimeout(async () => {
+                    if (!osmd) return;
+                    // Save which measure was highlighted before the re-render clears everything
+                    const savedIndex = lastHighlightIndex;
+                    try {
+                        await osmd.render();
+                    } catch (e) {
+                        console.warn('Re-render error:', e);
+                        return;
+                    }
+                    // Give the browser a frame to apply the new SVG layout
+                    setTimeout(() => {
+                        storeMeasurePositions();
+                        // storeMeasurePositions resets lastHighlightIndex to -1,
+                        // so restore it and re-apply the highlight
+                        if (savedIndex !== -1 && uniqueMeasures[savedIndex]) {
+                            highlightMeasure(uniqueMeasures[savedIndex]);
+                            lastHighlightIndex = savedIndex;
+                        }
+                    }, 200);
+                }, 300);
+            });
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+        function formatTime(s) {
+            if (isNaN(s)) return '0:00';
+            return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+        }
+
+        function setPlayIcon(playing) {
+            playBtn.innerHTML = playing
+                ? '<i class="fas fa-pause"></i>'
+                : '<i class="fas fa-play"></i>';
+        }
+
+        // ── Event listeners ───────────────────────────────────────────────────
+        playBtn.addEventListener('click', () => {
+            if (isPlaying) { audio.pause(); setPlayIcon(false); }
+            else           { audio.play();  setPlayIcon(true);  }
+            isPlaying = !isPlaying;
+        });
+
+        prevBtn.addEventListener('click', () => { audio.currentTime = Math.max(0, audio.currentTime - 15); });
+        nextBtn.addEventListener('click', () => {
+            if (audio.duration) audio.currentTime = Math.min(audio.duration, audio.currentTime + 15);
+        });
+
+        audio.addEventListener('timeupdate', () => {
+            const pct = (audio.currentTime / audio.duration) * 100 || 0;
+            progressFill.style.width = `${pct}%`;
+            timeCurrent.textContent  = formatTime(audio.currentTime);
+            if (!isNaN(audio.duration)) timeTotal.textContent = formatTime(audio.duration);
+            highlightCurrentMeasure();
+            if (!manualSeeking) applyDynamicControls();
+        });
+
+        audio.addEventListener('ended', () => { setPlayIcon(false); isPlaying = false; });
+
+        // Seek by clicking progress track
+        progressTrack.addEventListener('click', e => {
+            const pct = e.offsetX / progressTrack.clientWidth;
+            audio.currentTime = pct * audio.duration;
+        });
+
+        volumeSlider.addEventListener('input', () => {
+            audio.volume = volumeSlider.value;
+            volumeLabel.textContent = Math.round(volumeSlider.value * 100) + '%';
+        });
+
+        speedSlider.addEventListener('input', () => {
+            audio.playbackRate = speedSlider.value / 100;
+            speedLabel.textContent = speedSlider.value + '%';
+        });
+
+        document.getElementById('addDynBtn').addEventListener('click', () => {
+            const type  = document.getElementById('dynType').value;
+            const start = parseInt(document.getElementById('dynStart').value);
+            const end   = parseInt(document.getElementById('dynEnd').value);
+            const from  = parseFloat(document.getElementById('dynFrom').value);
+            const to    = parseFloat(document.getElementById('dynTo').value);
+            if (isNaN(start) || isNaN(end) || isNaN(from) || isNaN(to)) return;
+            if (start > end) return;
+            dynamicControls.push({ type, startMeasure: start, endMeasure: end, fromValue: from, toValue: to });
+            renderDynamicList();
+        });
+
+        document.getElementById('resetDynBtn').addEventListener('click', () => {
+            dynamicControls = [];
+            renderDynamicList();
+            audio.playbackRate = speedSlider.value / 100;
+            audio.volume       = volumeSlider.value;
+        });
+
+        // ── Start ─────────────────────────────────────────────────────────────
+        bootDemo();
+        renderDynamicList();
+    </script>
+<script data-pplx-inline-edit>
+(function(){
+  if(window===window.top)return;
+  function inlineAll(orig,clone){
+    if(orig.nodeType!==1)return;
+    try{
+      var cs=getComputedStyle(orig);
+      var t='';
+      for(var i=0;i<cs.length;i++){t+=cs[i]+':'+cs.getPropertyValue(cs[i])+';';}
+      clone.style.cssText=t;
+    }catch(e){}
+    var oc=orig.children,cc=clone.children;
+    for(var j=0;j<oc.length&&j<cc.length;j++){inlineAll(oc[j],cc[j]);}
+  }
+  function stripExternal(clone){
+    var imgs=clone.querySelectorAll('img');
+    for(var i=0;i<imgs.length;i++){
+      var s=imgs[i].getAttribute('src');
+      if(s&&!s.startsWith('data:'))imgs[i].removeAttribute('src');
+    }
+    var all=clone.querySelectorAll('*');
+    for(var i=0;i<all.length;i++){
+      var st=all[i].style.cssText;
+      if(st&&st.indexOf('url(')>=0){
+        all[i].style.cssText=st.replace(/url\(["']?(?!data:)[^)"']*["']?\)/gi,'none');
+      }
+    }
+  }
+  var scrollRaf=0;
+  function emitScroll(){
+    scrollRaf=0;
+    var x=window.scrollX||window.pageXOffset||0;
+    var y=window.scrollY||window.pageYOffset||0;
+    window.parent.postMessage({type:'INLINE_EDIT_SCROLL',scrollX:x,scrollY:y},'*');
+  }
+  window.addEventListener('scroll',function(){
+    if(scrollRaf)return;
+    scrollRaf=requestAnimationFrame(emitScroll);
+  },{passive:true,capture:true});
+  emitScroll();
+  window.addEventListener('message',function(e){
+    if(!e.data||e.data.type!=='INLINE_EDIT_CAPTURE_REQUEST')return;
+    var scrollX=window.scrollX||window.pageXOffset||0;
+    var scrollY=window.scrollY||window.pageYOffset||0;
+    var w=window.innerWidth,h=window.innerHeight;
+    try{
+      var clone=document.documentElement.cloneNode(true);
+      var rm=clone.querySelectorAll('script,link[rel="stylesheet"],style');
+      for(var i=0;i<rm.length;i++){rm[i].remove();}
+      inlineAll(document.documentElement,clone);
+      stripExternal(clone);
+      var html=new XMLSerializer().serializeToString(clone);
+      var svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'">'
+        +'<foreignObject width="100%" height="100%">'
+        +'<div xmlns="http://www.w3.org/1999/xhtml" style="width:'+w+'px;height:'+h+'px;overflow:hidden">'
+        +'<div style="transform:translate(-'+scrollX+'px,-'+scrollY+'px);transform-origin:top left">'
+        +html+'</div></div></foreignObject></svg>';
+      var svgUrl='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+      var img=new Image();
+      img.onload=function(){
+        var c=document.createElement('canvas');c.width=w;c.height=h;
+        c.getContext('2d').drawImage(img,0,0);
+        window.parent.postMessage({type:'INLINE_EDIT_SCREENSHOT_RESULT',dataUrl:c.toDataURL('image/png'),scrollX:scrollX,scrollY:scrollY},'*');
+      };
+      img.onerror=function(){
+        window.parent.postMessage({type:'INLINE_EDIT_SCREENSHOT_RESULT',dataUrl:null,scrollX:scrollX,scrollY:scrollY},'*');
+      };
+      img.src=svgUrl;
+    }catch(err){
+      window.parent.postMessage({type:'INLINE_EDIT_SCREENSHOT_RESULT',dataUrl:null,scrollX:scrollX,scrollY:scrollY},'*');
+    }
+  });
+})();
+</script></body>
+</html>
